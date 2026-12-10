@@ -1,0 +1,237 @@
+// Spatio-Temporal Analysis of Land Surface Temperature and Vegetation Dynamics Using Landsat-8 Data in GEE
+
+
+
+Map.centerObject(owo, 12);
+Map.addLayer(owo, {}, 'Study Area');
+
+// Define the time range for analysis
+var startYear = '2000-01-01';
+var endYear = '2024-12-31';
+
+// Load Landsat 8 Collection with filter based on day time
+var landsatCollection = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2")
+  .filterDate(startYear, endYear)
+  .filterBounds(owo)
+  .filter(ee.Filter.lt('CLOUD_COVER', 10))  // Remove cloudy images
+  .select(['SR_B4', 'SR_B3', 'SR_B2', 'SR_B5', 'ST_B10']);  // Select bands for analysis
+
+// Convert Landsat temperature band from Kelvin to Celsius
+var calculateLST = function(image) {
+  var lstCelsius = image.select('ST_B10')
+    .multiply(0.00341802)
+    .add(149.0)
+    .subtract(273.15);  // Convert to Celsius
+  return image.addBands(lstCelsius.rename('LST_Celsius'))
+    .copyProperties(image, ['system:time_start', 'system:index']);
+};
+
+// Apply LST calculation to the collection
+var lstCollection = landsatCollection.map(calculateLST);
+
+// Compute NDVI
+var calculateNDVI = function(image) {
+  var ndvi = image.normalizedDifference(['SR_B5', 'SR_B4']).rename('NDVI');
+  return image.addBands(ndvi)
+    .copyProperties(image, ['system:time_start', 'system:index']);
+};
+
+// Apply NDVI calculation
+var ndviCollection = landsatCollection.map(calculateNDVI);
+
+
+
+
+
+// Visualization parameters for Land Surface Temperature (LST)
+var lstVisParams = {
+  min: 20,
+  max: 50,
+  palette: ['blue', 'green', 'yellow', 'orange', 'red']
+};
+
+// Visualization parameters for Normalized Difference Vegetation Index (NDVI)
+var ndviVis = {
+  min: -1,
+  max: 1,
+  palette: ['brown', 'yellow', 'green']
+};
+
+
+
+// Create time series analysis of LST from 2000 to 2024
+print(ui.Chart.image.series({
+  imageCollection: lstCollection.select('LST_Celsius'),
+  region: owo,
+  reducer: ee.Reducer.mean(),
+  scale: 30,
+  xProperty: 'system:time_start'
+}).setOptions({
+  title: 'LST Time Series (2000-2024)',
+  hAxis: {title: 'Year'},
+  vAxis: {title: 'Temperature (°C)'},
+  lineWidth: 2,
+  colors: ['red']
+}));
+
+// Create time series analysis of NDVI from 2015 to 2024
+print(ui.Chart.image.series({
+  imageCollection: ndviCollection.select('NDVI'),
+  region: owo,
+  reducer: ee.Reducer.mean(),
+  scale: 30,
+  xProperty: 'system:time_start'
+}).setOptions({
+  title: 'NDVI Time Series (2000-2024)',
+  hAxis: {title: 'Year'},
+  vAxis: {title: 'NDVI'},
+  lineWidth: 2,
+  colors: ['green']
+}));
+
+
+
+// Filter for the year 2016 for owo (Jan to dec,) and 2024 (Jul to Dec)
+
+// Land Surface Temperature (LST)
+var lst2016owo = lstCollection
+  .filterDate('2016-01-01', '2016-12-31')
+  .select('LST_Celsius')
+  .mean()
+  .clip(owo);
+
+var lst2024owo = lstCollection
+  .filterDate('2024-01-01', '2024-12-01')
+  .select('LST_Celsius')
+  .mean()
+  .clip(owo);
+
+// Normalized Difference Vegetation Index (NDVI)
+var ndvi20160w0 = ndviCollection
+  .filterDate('2016-01-01', '2016-12-31')
+  .select('NDVI')
+  .mean()
+  .clip(owo);
+
+var ndvi2024owo = ndviCollection
+  .filterDate('2024-01-01', '2024-12-01')
+  .select('NDVI')
+  .mean()
+  .clip(owo);
+  
+  
+  
+
+// Add LST & NDVI seasonal images to the map
+Map.addLayer(lst2016owo, lstVisParams, 'LST owo 2016');
+Map.addLayer(lst2024owo, lstVisParams, 'LST owo 2024');
+Map.addLayer(ndvi20160w0, ndviVis, 'NDVI owo 2016');
+Map.addLayer(ndvi2024owo, ndviVis, 'NDVI owo 2024');
+
+// Export LST images for pre-monsoon and post-monsoon periods
+Export.image.toDrive({
+  image: lst2016owo,
+  description: 'LST2016owo',
+  scale: 30,
+  region: owo,
+  maxPixels: 1e13,
+  folder: 'LST_NDVI_Analysis',
+  crs: 'EPSG:4326'
+});
+
+Export.image.toDrive({
+  image: lst2024owo,
+  description: 'lst2024owo',
+  scale: 30,
+  region: owo,
+  maxPixels: 1e13,
+  folder: 'LST_NDVI_Analysis',
+  crs: 'EPSG:4326'
+});
+
+
+// Classify LST into 3 zones for 2024
+var lstClass2024 = lst2024owo.expression(
+  "(b('LST_Celsius') <= 31.14) ? 0" +
+  ": (b('LST_Celsius') <= 34.23) ? 1" +
+  ": 2"
+).rename('LST_Class');
+
+// Get pixel counts per class
+var histogram = lstClass2024.reduceRegion({
+  reducer: ee.Reducer.frequencyHistogram(),
+  geometry: owo,
+  scale: 30,
+  maxPixels: 1e13
+});
+
+print('Pixel Counts by Class:', histogram);
+
+// Compute area (ha)
+var counts = ee.Dictionary(histogram.get('LST_Class'));
+var pixelArea = 30 * 30;  // 900 m²
+var classAreaHa = counts.map(function(key, value) {
+  return ee.Number(value).multiply(pixelArea).divide(10000);
+});
+print('Area (ha) by Class:', classAreaHa);
+
+// Total area
+var totalArea = classAreaHa.values().reduce(ee.Reducer.sum());
+print('Total Area (ha):', totalArea);
+
+// Percentage per class
+var percentArea = classAreaHa.map(function(key, value) {
+  return ee.Number(value).divide(totalArea).multiply(100);
+});
+print('Percentage Area by Class:', percentArea);
+
+
+// Stack NDVI and LST bands for 2016 and 2024
+var stack2016 = ndvi20160w0.addBands(lst2016owo);
+var stack2024 = ndvi2024owo.addBands(lst2024owo);
+
+// Sample the stacked image over the Owo region
+var sample2016 = stack2016.sample({
+  region: owo,
+  scale: 30,
+  numPixels: 5000,
+  geometries: false
+});
+
+var sample2024 = stack2024.sample({
+  region: owo,
+  scale: 30,
+  numPixels: 5000,
+  geometries: false
+});
+
+// Chart scatter plot for correlation (2016)
+var chart2016 = ui.Chart.feature.byFeature(sample2016, 'NDVI', ['LST_Celsius'])
+  .setChartType('ScatterChart')
+  .setOptions({
+    title: 'NDVI vs LST (2016)',
+    hAxis: {title: 'NDVI'},
+    vAxis: {title: 'LST (°C)'},
+    pointSize: 3,
+    trendlines: {0: {
+      showR2: true,
+      visibleInLegend: true
+    }}
+  });
+print(chart2016);
+
+// Chart scatter plot for correlation (2024)
+var chart2024 = ui.Chart.feature.byFeature(sample2024, 'NDVI', ['LST_Celsius'])
+  .setChartType('ScatterChart')
+  .setOptions({
+    title: 'NDVI vs LST (2024)',
+    hAxis: {title: 'NDVI'},
+    vAxis: {title: 'LST (°C)'},
+    pointSize: 3,
+    trendlines: {0: {
+      showR2: true,
+      visibleInLegend: true
+    }}
+  });
+print(chart2024);
+
