@@ -1,0 +1,96 @@
+// ============================================================
+// LST 2008 — Landsat 7 ETM+ | January Dry Season Only | Owo
+// ============================================================
+
+Map.centerObject(owo, 12);
+
+// ── 1. Load Collection (JANUARY ONLY) ───────────────────────
+var l7_2008 = ee.ImageCollection("LANDSAT/LE07/C02/T1")
+  .filterBounds(owo)
+  .filter(ee.Filter.lt('CLOUD_COVER', 30))
+  .filter(ee.Filter.calendarRange(1, 1, 'month')); // ✅ JANUARY ONLY
+
+// ── 2. LST Function ─────────────────────────────────────────
+var calculateL7_SingleChannel = function(image) {
+
+  // Step A: NDVI
+  var ndvi = image.normalizedDifference(['B4', 'B3']);
+
+  // Step B: Fractional Vegetation
+  var pv = ndvi.expression(
+    '((ndvi - 0.2) / (0.5 - 0.2)) ** 2',
+    {'ndvi': ndvi}
+  ).clamp(0, 1);
+
+  // Step C: Emissivity
+  var epsilon = pv.multiply(0.004).add(0.986);
+
+  // Step D: Radiance
+  var radiance = image.select('B6_VCID_1')
+    .multiply(0.055158)
+    .add(1.2378);
+
+  // Step E: Brightness Temperature
+  var bt = radiance.expression(
+    'K2 / log((K1 / L) + 1)',
+    {
+      'K1': 666.09,
+      'K2': 1282.71,
+      'L': radiance
+    }
+  );
+
+  // Step F: Land Surface Temperature (°C)
+  var lst = bt.expression(
+    'bt / (1 + (11.45 * bt / 14388) * log(eps)) - 273.15',
+    {
+      'bt': bt,
+      'eps': epsilon
+    }
+  ).rename('LST_2008');
+
+  // Step G: Cloud Masking
+  var qa = image.select('QA_PIXEL');
+
+  var clearMask = qa.bitwiseAnd(1 << 3).eq(0)
+    .and(qa.bitwiseAnd(1 << 4).eq(0));
+
+  return lst.updateMask(clearMask)
+             .copyProperties(image, ['system:time_start']);
+};
+
+// ── 3. Composite (FIXED) ────────────────────────────────────
+var finalLST_2008 = l7_2008
+  .map(calculateL7_SingleChannel)
+  .mean()   // stable for single-month composites
+  .clip(owo);
+
+// ── 4. Visualization ────────────────────────────────────────
+Map.addLayer(finalLST_2008, {
+  min: 22,
+  max: 42,
+  palette: ['blue','green','yellow','red']
+}, 'LST 2008 (JAN ONLY)');
+
+// ── 5. Export ───────────────────────────────────────────────
+Export.image.toDrive({
+  image: finalLST_2008.toFloat(),
+  description: 'Owo_2008_LST_JAN_ONLY',
+  folder: 'LST_Final_Outputs',
+  region: owo,
+  scale: 30,
+  fileFormat: 'GeoTIFF',
+  maxPixels: 1e13
+});
+
+// ── 6. Statistics ───────────────────────────────────────────
+var stats = finalLST_2008.reduceRegion({
+  reducer: ee.Reducer.mean()
+    .combine({reducer2: ee.Reducer.min(), sharedInputs: true})
+    .combine({reducer2: ee.Reducer.max(), sharedInputs: true}),
+  geometry: owo,
+  scale: 30,
+  maxPixels: 1e13
+});
+
+print('2008 JAN LST Stats:', stats);
