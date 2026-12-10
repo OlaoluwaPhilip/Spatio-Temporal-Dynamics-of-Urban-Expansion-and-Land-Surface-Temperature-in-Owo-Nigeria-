@@ -1,0 +1,100 @@
+// ===============================
+// LAND SURFACE TEMPERATURE (LST)
+// OWO - JANUARY 2016 (STANDARDIZED)
+// LANDSAT 8 SINGLE-CHANNEL METHOD
+// ===============================
+
+// 1. Setup
+Map.centerObject(owo, 12);
+
+// 2. Load Landsat 8 Level-1 Data (JANUARY ONLY — FIXED)
+var l8_2016 = ee.ImageCollection("LANDSAT/LC08/C02/T1")
+    .filterBounds(owo)
+    .filter(ee.Filter.calendarRange(1, 1, 'month')) // ✅ FIXED: January only
+    .filter(ee.Filter.lt('CLOUD_COVER', 30));
+
+// 3. Single-Channel LST Function
+var calculateL8_SingleChannel = function(image) {
+
+  var ndvi = image.normalizedDifference(['B5', 'B4']);
+
+  var pv = ndvi.expression(
+    '((ndvi - 0.2) / (0.5 - 0.2)) ** 2',
+    {'ndvi': ndvi}
+  ).clamp(0, 1);
+
+  var epsilon = pv.multiply(0.004).add(0.986);
+
+  var radiance = image.select('B10')
+      .multiply(0.0003342)
+      .add(0.1);
+
+  var bt = radiance.expression(
+    'K2 / log((K1 / L) + 1)', {
+      'K1': 774.89,
+      'K2': 1321.08,
+      'L': radiance
+    });
+
+  var lst = bt.expression(
+    'bt / (1 + ((10.895 * bt) / 14388) * log(eps)) - 273.15', {
+      'bt': bt,
+      'eps': epsilon
+    }).rename('LST_2016');
+
+  var qa = image.select('QA_PIXEL');
+
+  var cloudShadowMask = qa.bitwiseAnd(1 << 3).eq(0);
+  var cloudMask = qa.bitwiseAnd(1 << 4).eq(0);
+
+  var clearMask = cloudShadowMask.and(cloudMask);
+
+  var maskedLST = lst.updateMask(clearMask);
+
+  var focalFill = maskedLST.focal_mean({
+    radius: 4,
+    kernelType: 'circle',
+    units: 'pixels',
+    iterations: 3
+  });
+
+  var destripedImg = focalFill.blend(maskedLST);
+
+  return destripedImg.copyProperties(image, ['system:time_start']);
+};
+
+// 4. Composite (FIXED)
+var finalLST_2016 = l8_2016
+    .map(calculateL8_SingleChannel)
+    .mean()   // stable for single-month window
+    .clip(owo);
+
+// 5. Display LST
+Map.addLayer(finalLST_2016, {
+  min: 20,
+  max: 40,
+  palette: ['blue','green','yellow','orange','red']
+}, 'LST 2016 (JAN ONLY)');
+
+// 6. Export
+Export.image.toDrive({
+  image: finalLST_2016.toFloat(),
+  description: 'Owo_2016_LST_JAN_ONLY',
+  folder: 'LST_Final_Outputs',
+  region: owo,
+  scale: 30,
+  maxPixels: 1e13,
+  fileFormat: 'GeoTIFF'
+});
+
+// 7. Stats
+var stats = finalLST_2016.reduceRegion({
+  reducer: ee.Reducer.mean()
+    .combine({reducer2: ee.Reducer.min(), sharedInputs: true})
+    .combine({reducer2: ee.Reducer.max(), sharedInputs: true}),
+  geometry: owo,
+  scale: 30,
+  maxPixels: 1e13
+});
+
+print('LST 2016 Stats (JAN ONLY):', stats);
