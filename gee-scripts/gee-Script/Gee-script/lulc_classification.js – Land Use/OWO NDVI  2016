@@ -1,0 +1,45 @@
+// =====================================
+// NDVI Owo – 2016 (Landsat 8)
+// =====================================
+
+// Load Landsat 8 Level 2 Surface Reflectance (Collection 2)
+var landsat = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2")
+  .filterBounds(Owo)
+  .filterDate("2016-01-01", "2016-12-31")
+  .map(function(image) {
+    // Cloud mask using the QA_PIXEL band (bit 3 = cloud, bit 5 = cloud shadow)
+    var qa = image.select('QA_PIXEL');
+    var mask = qa.bitwiseAnd(1 << 3).eq(0)
+                 .and(qa.bitwiseAnd(1 << 5).eq(0));
+    
+    // NDVI = (NIR - RED) / (NIR + RED)
+    // Landsat 8: B5 = NIR, B4 = RED
+    var ndvi = image.normalizedDifference(['SR_B5', 'SR_B4'])
+                    .rename('NDVI')
+                    .updateMask(mask);
+    
+    return ndvi;
+  });
+
+// Mean NDVI for the year
+var NDVImean = landsat.mean().clip(Owo);
+
+// Visualization
+Map.centerObject(Owo, 10);
+Map.addLayer(NDVImean, {
+  min: -0.2,
+  max: 0.8,
+  palette: ['brown', 'beige', 'lightgreen', 'green', 'darkgreen']
+}, "NDVI Owo 2016 (Landsat 8)");
+
+
+// Export NDVI
+Export.image.toDrive({
+  image: NDVImean,
+  description: 'Owo_NDVI_2016',
+  folder: 'EarthEngineExports',
+  fileNamePrefix: 'Owo_NDVI_2016',
+  scale: 30,
+  region: Owo.geometry(),
+  maxPixels: 1e13
+});
