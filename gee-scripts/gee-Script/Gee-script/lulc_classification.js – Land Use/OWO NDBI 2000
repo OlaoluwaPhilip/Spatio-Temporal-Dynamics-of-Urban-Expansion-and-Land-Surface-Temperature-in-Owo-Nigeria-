@@ -1,0 +1,52 @@
+// =====================================
+// Advanced BUI (Bareland Filtered) Owo – 2000 (Landsat 7)
+// =====================================
+
+// 1. Load Landsat 7 dataset including Band 3 for Red
+var Image = ee.ImageCollection("LANDSAT/LE07/C02/T1_TOA")
+  .filterBounds(Owo)
+  .filterDate("2000-01-01", "2000-12-31")
+  .filter(ee.Filter.lt("CLOUD_COVER", 30))
+  .select(["B5", "B4", "B3"]); // B5 = SWIR, B4 = NIR, B3 = Red
+
+// 2. Create a clean, cloud-free median composite and clip to Owo
+var medianImage = Image.median();
+var clipped = medianImage.clip(Owo);
+
+// 3. Calculate NDBI and NDVI
+// (Note: No stripe-filling filter is needed here since Landsat 7's SLC hardware was perfectly healthy in 2000!)
+var NDBI = clipped.normalizedDifference(["B5", "B4"]).rename("NDBI");
+var NDVI = clipped.normalizedDifference(["B4", "B3"]).rename("NDVI");
+
+// 4. Calculate soil-free Built-Up Index (BUI)
+var BUI = NDBI.subtract(NDVI).rename("BUI");
+
+// 📊 5. Print your clean 2000 BUI min/max range in the console
+var stats = BUI.reduceRegion({
+  reducer: ee.Reducer.minMax(),
+  geometry: Owo.geometry(),
+  scale: 30, // Sharp 30-meter spatial scale
+  maxPixels: 1e13
+});
+print("Filtered Built-up 2000 Actual Range (BUI):", stats);
+
+// 🎨 6. Standardized BUI Visualization 
+var visParams = {
+  min: -0.6, 
+  max: 0.3,   
+  palette: ["blue", "yellow", "red"] // Red represents pure asphalt, concrete, and roofing
+};
+
+Map.centerObject(Owo, 10);
+Map.addLayer(BUI, visParams, "Filtered Built-Up Core (BUI) 2000");
+
+// 7. Export the clean BUI raster map to your Google Drive
+Export.image.toDrive({
+  image: BUI,       
+  description: 'Owo_Filtered_BuiltUp_2000',       
+  folder: 'EarthEngineExports',
+  fileNamePrefix: 'Owo_Filtered_BuiltUp_2000',     
+  scale: 30,       
+  region: Owo, 
+  maxPixels: 1e13                    
+});
