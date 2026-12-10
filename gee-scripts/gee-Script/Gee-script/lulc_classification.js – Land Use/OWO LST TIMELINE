@@ -1,0 +1,28 @@
+
+var chart = ui.Chart.feature.byFeature(lstFeatures, 'year', 'LST')
+.setOptions({
+
+  title: null,
+
+  hAxis: {
+    title: 'Year',
+    format: '####',
+    gridlines: {count: 0}
+  },
+
+  vAxis: {
+    title: 'LST (°C)',
+    gridlines: {count: 0}
+  },
+
+  lineWidth: 2,
+  pointSize: 3,
+
+  series: {
+    0: {color: 'red'}
+  },
+
+  backgroundColor: 'ffffff'
+});
+
+print(chart);
