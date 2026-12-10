@@ -1,0 +1,51 @@
+// =====================================
+// Advanced BUI (Bareland Filtered) Owo – 2016
+// =====================================
+
+// 1. Load stable Landsat 8 TOA collection
+var Image = ee.ImageCollection("LANDSAT/LC08/C02/T1_TOA")
+              .filterBounds(owo)
+              .filterDate("2016-01-01" , "2016-12-31")
+              .filter(ee.Filter.lt("CLOUD_COVER" , 10))
+              .select(["B5", "B6", "B4"]); // B5=NIR, B6=SWIR, B4=Red
+
+var medianImage = Image.median();
+var clippedowo = medianImage.clip(owo);
+
+// 2. Calculate NDBI and NDVI
+var NDBI = clippedowo.normalizedDifference(["B6", "B5"]).rename("NDBI");
+var NDVI = clippedowo.normalizedDifference(["B5", "B4"]).rename("NDVI");
+
+// 3. Calculate BUI (Built-Up Index) to completely strip away bare soil
+// Formula: NDBI - NDVI
+var BUI = NDBI.subtract(NDVI).rename("BUI");
+
+// 📊 4. Print the clean, soil-free built-up range in the console
+var stats = BUI.reduceRegion({
+  reducer: ee.Reducer.minMax(),
+  geometry: owo.geometry(),
+  scale: 30,
+  maxPixels: 1e13
+});
+print("Filtered Built-up 2016 Actual Range (BUI):", stats);
+
+// 🎨 5. Visualization (High positives = pure concrete structures)
+var visParams = {
+   min: -0.6,
+   max: 0.3,
+   palette: ["Blue" , "Yellow" , "Red"]
+};
+
+Map.centerObject(owo, 10);
+Map.addLayer(BUI, visParams, "Filtered Built-Up Core (BUI) 2016");
+
+// 6. Export the clean raster map to your Drive
+Export.image.toDrive({
+  image: BUI,
+  description: 'Owo_Filtered_BuiltUp_2016',
+  folder: 'EarthEngineExports',
+  fileNamePrefix: 'Owo_Filtered_BuiltUp_2016',
+  scale: 30,
+  region: owo,
+  maxPixels: 1e13
+});
