@@ -1,0 +1,99 @@
+// ============================================================
+// LST 2000 — Landsat 7 ETM+ | JANUARY ONLY | Owo
+// Single-Channel Method (Standardized Across Years)
+// ============================================================
+
+Map.centerObject(owo, 12);
+
+// ── 1. Load Landsat 7 (JANUARY ONLY) ────────────────────────
+var l7_2000 = ee.ImageCollection("LANDSAT/LE07/C02/T1")
+  .filterBounds(owo)
+  .filter(ee.Filter.lt('CLOUD_COVER', 20))
+  .filter(ee.Filter.calendarRange(1, 1, 'month')); // JAN ONLY
+
+// ── 2. LST FUNCTION ─────────────────────────────────────────
+var calculateLST = function(image) {
+
+  // NDVI
+  var ndvi = image.normalizedDifference(['B4', 'B3']);
+
+  // Fractional Vegetation Cover
+  var pv = ndvi.expression(
+    '((ndvi - 0.2) / (0.5 - 0.2)) ** 2',
+    {'ndvi': ndvi}
+  ).clamp(0, 1);
+
+  // Emissivity
+  var epsilon = pv.multiply(0.004).add(0.986);
+
+  // Radiance
+  var radiance = image.select('B6_VCID_1')
+    .multiply(0.055375)
+    .add(1.18);
+
+  // Brightness Temperature
+  var bt = radiance.expression(
+    'K2 / log((K1 / L) + 1)',
+    {
+      'K1': 666.09,
+      'K2': 1282.71,
+      'L': radiance
+    }
+  );
+
+  // LST (°C)
+  var lst = bt.expression(
+    'bt / (1 + (11.457 * bt / 14388) * log(eps)) - 273.15',
+    {
+      'bt': bt,
+      'eps': epsilon
+    }
+  ).rename('LST_2000');
+
+  // Mask extreme values
+  return lst.updateMask(lst.gt(10).and(lst.lt(45)))
+            .copyProperties(image, ['system:time_start']);
+};
+
+// ── 3. COMPOSITE (FIXED FOR FULL COVERAGE) ──────────────────
+var rawComposite = l7_2000.map(calculateLST).mean();
+
+// ── 4. SMOOTHING / GAP FILL ─────────────────────────────────
+var finalLST = rawComposite
+  .focal_mean({
+    radius: 1.5,
+    units: 'pixels',
+    iterations: 2
+  })
+  .blend(rawComposite)
+  .clip(owo);
+
+// ── 5. VISUALIZATION ────────────────────────────────────────
+Map.addLayer(finalLST, {
+  min: 20,
+  max: 40,
+  palette: ['blue','green','yellow','orange','red']
+}, 'LST 2000 (JAN ONLY FIXED)');
+
+// ── 6. EXPORT ───────────────────────────────────────────────
+Export.image.toDrive({
+  image: finalLST.toFloat(),
+  description: 'Owo_2000_LST_JAN_ONLY_FIXED',
+  folder: 'LST_Final_Outputs',
+  region: owo,
+  scale: 30,
+  fileFormat: 'GeoTIFF',
+  maxPixels: 1e13
+});
+
+// ── 7. STATISTICS ──────────────────────────────────────────
+var stats = finalLST.reduceRegion({
+  reducer: ee.Reducer.mean()
+    .combine({reducer2: ee.Reducer.min(), sharedInputs: true})
+    .combine({reducer2: ee.Reducer.max(), sharedInputs: true}),
+  geometry: owo,
+  scale: 30,
+  maxPixels: 1e13
+});
+
+print('2000 LST Stats (JAN ONLY FIXED):', stats);
