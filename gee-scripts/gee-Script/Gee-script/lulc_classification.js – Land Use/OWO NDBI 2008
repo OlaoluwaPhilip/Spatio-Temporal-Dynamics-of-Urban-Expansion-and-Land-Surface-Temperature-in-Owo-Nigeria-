@@ -1,0 +1,61 @@
+// =====================================
+// Multi-Year Dry-Season BUI (2008-2010)
+// =====================================
+
+// 1. Load Landsat 7 and filter for DRY SEASONS across 2008, 2009, and 2010
+var Image = ee.ImageCollection("LANDSAT/LE07/C02/T1_TOA")
+  .filterBounds(owo)
+  .filter(ee.Filter.or(
+    // Dry season spans across late 2008 to early 2010
+    ee.Filter.date("2008-01-01", "2008-02-28"),
+    ee.Filter.date("2008-11-01", "2009-02-28"),
+    ee.Filter.date("2009-11-01", "2010-02-28"),
+    ee.Filter.date("2010-11-01", "2010-12-31")
+  ))
+  .filter(ee.Filter.lt("CLOUD_COVER", 25))  
+  .select(["B5", "B4", "B3"]); // SWIR, NIR, Red
+
+// Debug check to see how many total images we are blending
+print("Total images combined (2008-2010):", Image.size());
+
+// 2. Create the median composite from the 3-year pool
+var medianImage = Image.median();
+var clippedowo = medianImage.clip(owo);
+
+// 3. Calculate NDBI and NDVI directly from the clean composite
+// (Notice we don't need the focal mean blur anymore because the years patch each other!)
+var NDBI = clippedowo.normalizedDifference(["B5", "B4"]).rename("NDBI");
+var NDVI = clippedowo.normalizedDifference(["B4", "B3"]).rename("NDVI");
+
+// 4. Calculate soil-free Built-Up Index (BUI)
+var BUI = NDBI.subtract(NDVI).rename("BUI");
+
+// 📊 5. Print the multi-year stable range to the console
+var stats = BUI.reduceRegion({
+  reducer: ee.Reducer.minMax(),
+  geometry: owo.geometry(),
+  scale: 30, // Sharp 30-meter pixels preserved!
+  maxPixels: 1e13
+});
+print("3-Year Composite BUI Range:", stats);
+
+// 🎨 6. Visualization Parameters (Adjusted for a smoother blend)
+var visParams = {
+  min: -0.8,   
+  max: 0.5,    // Much lower max now because the 3-year median eliminated the noise spikes!
+  palette: ["blue", "yellow", "red"] 
+};
+
+Map.centerObject(owo, 10);
+Map.addLayer(BUI, visParams, "Multi-Year BUI (2008-2010)");
+
+// 7. Export the clean 30m raster map directly to Google Drive
+Export.image.toDrive({
+  image: BUI,                       
+  description: 'Owo_MultiYear_BUI_2008_2010',       
+  folder: 'EarthEngineExports', 
+  fileNamePrefix: 'Owo_MultiYear_BUI_2008_2010',    
+  scale: 30,                      
+  region: owo,       
+  maxPixels: 1e13                    
+});
