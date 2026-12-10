@@ -1,0 +1,34 @@
+// =====================================
+// NDVI Owo – 2000 (MODIS)
+// =====================================
+
+// Load MODIS NDVI dataset
+var Image = ee.ImageCollection("MODIS/006/MOD13Q1")
+  .filterBounds(Owo)
+  .filterDate("2000-01-01", "2000-12-31")
+  .select("NDVI");
+
+// Apply scale factor (0.0001)
+var NDVI = Image.mean()
+  .multiply(0.0001)
+  .clip(Owo);
+
+// Visualization
+Map.centerObject(Owo, 10);
+Map.addLayer(NDVI, {
+  min: -0.2,
+  max: 0.8,
+  palette: ['brown', 'beige', 'lightgreen', 'green', 'darkgreen']
+}, "NDVI Owo 2000 (MODIS)");
+
+
+// Export NDVI
+Export.image.toDrive({
+  image: NDVI,
+  description: 'Owo_NDVI_2000',
+  folder: 'EarthEngineExports',
+  fileNamePrefix: 'Owo_NDVI_2000',
+  scale: 250,   // ✅ correct for MODIS
+  region: Owo.geometry(),
+  maxPixels: 1e13
+});
