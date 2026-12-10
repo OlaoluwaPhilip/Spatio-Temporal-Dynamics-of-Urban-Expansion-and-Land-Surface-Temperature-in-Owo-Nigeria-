@@ -1,0 +1,15 @@
+# CA–ANN Urban Growth Modelling
+
+This folder documents the future Land Use/Land Cover (LULC) prediction for Owo, Ondo State, Nigeria.
+
+The study employed the Cellular Automata–Artificial Neural Network (CA–ANN) approach using the MOLUSCE plugin in QGIS to simulate potential LULC changes for 2032.
+
+The modelling process involved historical LULC data, spatial transition analysis and model validation.
+
+**Model Validation Results:**
+- Degree of Correctness: 94.54%
+- Overall Kappa: 0.90762
+- Kappa Histogram: 0.91346
+- Kappa Location: 0.99360
+
+The outputs provide insights into possible future urban expansion and its implications for sustainable urban development and climate adaptation.
